@@ -21,13 +21,13 @@
     "generate:logo": "bun scripts/generate_logo.ts"
   },
   "peerDependencies": {
-    "maplibre-gl": "^6.19.0"
+    "maplibre-gl": "^6.20.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
     "@playwright/test": "^1.65.1",
     "@types/bun": "^1.4.5",
-    "maplibre-gl": "^6.19.0",
+    "maplibre-gl": "^6.20.0",
     "typescript": "^7.0.2"
   }
 }
