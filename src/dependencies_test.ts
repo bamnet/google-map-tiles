@@ -48,3 +48,19 @@ test("jsr.json and package.json declare no dependencies", async () => {
   // to warn about versions outside the supported range.
   expect(Object.keys(pkg.peerDependencies)).toEqual(["maplibre-gl"]);
 });
+
+test("peerDependencies maplibre-gl floor matches README.md", async () => {
+  const pkg = await Bun.file(new URL("package.json", ROOT)).json();
+  const readme = await Bun.file(new URL("README.md", ROOT)).text();
+
+  const match = readme.match(
+    /`maplibre-gl`\s+your app installs,\s+version\s+(\d+\.\d+\.\d+)\s+or later/,
+  );
+  expect(match).not.toBeNull();
+  const minVersion = match?.[1];
+
+  // Dependabot rewrites peerDependencies alongside devDependencies if their
+  // version strings match; pinning this to the README floor catches any
+  // accidental bump in CI (and keeps maplibre-minimum testing the real floor).
+  expect(pkg.peerDependencies["maplibre-gl"]).toBe(`^${minVersion}`);
+});
