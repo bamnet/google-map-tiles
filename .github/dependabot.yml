@@ -1,11 +1,5 @@
 version: 2
 updates:
-  # Dependabot's bun updater does not parse peerDependencies, but rewrites a
-  # peerDependency if its version range string matches the devDependency being
-  # bumped (PackageJsonUpdater#update_package_json_sections). Keep
-  # peerDependencies["maplibre-gl"] at the documented floor (^6.4.1, enforced
-  # by src/dependencies_test.ts) while devDependencies and examples/ track the
-  # latest release with the default strategy.
   - package-ecosystem: "bun"
     directory: "/"
     schedule:
