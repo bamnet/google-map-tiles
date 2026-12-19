@@ -12,7 +12,7 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "maplibre-gl": "^6.21.0",
+        "maplibre-gl": "^6.4.1",
       },
     },
     "examples": {
