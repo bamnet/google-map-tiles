@@ -70,6 +70,59 @@ const INVALID_SESSION = {
   },
 };
 
+const INVALID_CREDENTIALS = {
+  error: {
+    code: 401,
+    message:
+      "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. See https://developers.google.com/identity/sign-in/web/devconsole-project.",
+    errors: [
+      {
+        message: "Invalid Credentials",
+        domain: "global",
+        reason: "authError",
+        location: "Authorization",
+        locationType: "header",
+      },
+    ],
+    status: "UNAUTHENTICATED",
+  },
+};
+
+const MISSING_QUOTA_PROJECT = {
+  error: {
+    code: 403,
+    message:
+      "Your application is authenticating by using local Application Default Credentials. The tile.googleapis.com API requires a quota project, which is not set by default. To learn how to set your quota project, see https://cloud.google.com/docs/authentication/adc-troubleshooting/user-creds .",
+    errors: [
+      {
+        message:
+          "Your application is authenticating by using local Application Default Credentials. The tile.googleapis.com API requires a quota project, which is not set by default. To learn how to set your quota project, see https://cloud.google.com/docs/authentication/adc-troubleshooting/user-creds .",
+        domain: "usageLimits",
+        reason: "accessNotConfigured",
+        extendedHelp: "https://console.developers.google.com",
+      },
+    ],
+    status: "PERMISSION_DENIED",
+    details: [
+      {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        reason: "SERVICE_DISABLED",
+        domain: "googleapis.com",
+        metadata: {
+          service: "tile.googleapis.com",
+          consumer: "projects/618104708054",
+        },
+      },
+      {
+        "@type": "type.googleapis.com/google.rpc.LocalizedMessage",
+        locale: "en-US",
+        message:
+          "Your application is authenticating by using local Application Default Credentials. The tile.googleapis.com API requires a quota project, which is not set by default. To learn how to set your quota project, see https://cloud.google.com/docs/authentication/adc-troubleshooting/user-creds .",
+      },
+    ],
+  },
+};
+
 const roadmap = { mapType: MapType.Roadmap, language: "en-US", region: "US" };
 
 function respondWith(body: BodyInit | object, status: number) {
@@ -230,4 +283,23 @@ test("TilesApiError - OAuth 401 and 403 errors preserve ErrorInfo reason", async
   );
   expect(scopeError.status).toBe(403);
   expect(scopeError.reason).toBe("ACCESS_TOKEN_SCOPE_INSUFFICIENT");
+
+  // Exact payloads returned by live tile.googleapis.com.
+  mock.restore();
+  respondWith(INVALID_CREDENTIALS, 401);
+  const invalidCredentials = await caught(
+    new GoogleMapTiles({ token: "bad-token" }).createSession(roadmap),
+  );
+  expect(invalidCredentials.status).toBe(401);
+  expect(invalidCredentials.reason).toBe("authError");
+  expect(invalidCredentials.body?.status).toBe("UNAUTHENTICATED");
+
+  mock.restore();
+  respondWith(MISSING_QUOTA_PROJECT, 403);
+  const missingQuotaProject = await caught(
+    new GoogleMapTiles({ token: "adc-without-project" }).createSession(roadmap),
+  );
+  expect(missingQuotaProject.status).toBe(403);
+  expect(missingQuotaProject.reason).toBe("SERVICE_DISABLED");
+  expect(missingQuotaProject.body?.status).toBe("PERMISSION_DENIED");
 });
