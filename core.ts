@@ -6,6 +6,8 @@
  *
  * @module
  */
+export type { BearerToken, TilesAuth, TokenProvider } from "./src/auth.ts";
+
 export {
   API_BASE_URL,
   GoogleMapTiles,
@@ -16,6 +18,7 @@ export {
 } from "./src/tiles.ts";
 export type {
   ClientOptions,
+  FetchTileOptions,
   LatLngBounds,
   SessionOptions,
   SessionResponse,

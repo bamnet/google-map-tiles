@@ -82,3 +82,33 @@ test("createGoogleStyle - propagates session errors", async () => {
     "Error creating session: 400 API key not valid.",
   );
 });
+
+test("createGoogleSource and createGoogleStyle - bearer auth with proxy baseUrl", async () => {
+  const fetchSpy = mockFetch(mockSessionResponse);
+  const { source } = await createGoogleSource({ token: "proxy-jwt" }, options, {
+    baseUrl: "https://proxy.example.com",
+  });
+
+  expect(source.tiles).toEqual([
+    "https://proxy.example.com/v1/2dtiles/{z}/{x}/{y}?session=mock-session-token",
+  ]);
+  const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe("https://proxy.example.com/v1/createSession");
+  expect(new Headers(init.headers).get("Authorization")).toBe(
+    "Bearer proxy-jwt",
+  );
+
+  const { style } = await createGoogleStyle(
+    { token: "proxy-jwt", projectId: "proj-1" },
+    options,
+    { baseUrl: "https://proxy.example.com" },
+  );
+  expect(style.sources["google-map-tiles"].tiles).toEqual([
+    "https://proxy.example.com/v1/2dtiles/{z}/{x}/{y}?session=mock-session-token",
+  ]);
+  expect(
+    new Headers(fetchSpy.mock.calls[1]?.[1]?.headers).get(
+      "X-Goog-User-Project",
+    ),
+  ).toBe("proj-1");
+});

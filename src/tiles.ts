@@ -1,3 +1,4 @@
+import { AuthManager, isAuthManager, type TilesAuth } from "./auth.ts";
 import { tilesApiError } from "./errors.ts";
 
 export const API_BASE_URL = "https://tile.googleapis.com";
@@ -145,6 +146,23 @@ export interface ClientOptions {
    * @default "https://tile.googleapis.com"
    */
   baseUrl?: string;
+  /**
+   * How long before a cached bearer token expires to refresh it. Capped at
+   * half of each token's remaining lifetime.
+   * @default 60000
+   */
+  tokenRefreshMarginMs?: number;
+}
+
+/** Options for {@link GoogleMapTiles.fetchTile}. */
+export interface FetchTileOptions {
+  /**
+   * Tile orientation in degrees. Omitted unless given: the API rejects
+   * satellite tiles with any orientation parameter.
+   */
+  orientation?: number;
+  /** Cancels the tile request if aborted. */
+  signal?: AbortSignal;
 }
 
 /** How long before expiry {@link GoogleMapTiles.isExpiring} reports true. */
@@ -157,19 +175,23 @@ const DEFAULT_EXPIRY_MARGIN_MS = 60 * 60 * 1000;
  * Has no dependency on MapLibre and runs anywhere `fetch` is available.
  */
 export class GoogleMapTiles {
-  apiKey: string;
+  readonly apiKey: string | undefined;
   session: SessionResponse | null = null;
 
+  private readonly auth: AuthManager;
   private lastOptions: SessionOptions | null = null;
   private readonly baseUrl: string;
 
   /**
    * Creates a new GoogleMapTiles client.
-   * @param apiKey Google Maps API key
+   * @param auth Google Maps API key, bearer token, or token provider
    * @param options Optional client configuration
    */
-  constructor(apiKey: string, options: ClientOptions = {}) {
-    this.apiKey = apiKey;
+  constructor(auth: TilesAuth, options: ClientOptions = {}) {
+    this.auth = isAuthManager(auth)
+      ? auth
+      : new AuthManager(auth, options.tokenRefreshMarginMs);
+    this.apiKey = this.auth.apiKey;
     this.baseUrl = options.baseUrl ?? API_BASE_URL;
   }
 
@@ -180,8 +202,11 @@ export class GoogleMapTiles {
    * @throws {TilesApiError} If the API rejects the request
    */
   async createSession(request: SessionOptions): Promise<SessionResponse> {
-    const url = `${this.baseUrl}/v1/createSession?key=${this.apiKey}`;
-    const response = await fetch(url, {
+    const url =
+      this.auth.mode === "apiKey"
+        ? `${this.baseUrl}/v1/createSession?key=${this.apiKey}`
+        : `${this.baseUrl}/v1/createSession`;
+    const response = await this.auth.fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -252,8 +277,9 @@ export class GoogleMapTiles {
       throw new Error("Session not created. Call createSession() first.");
     }
 
-    const url = `${this.baseUrl}/tile/v1/viewport?session=${this.session.session}&key=${this.apiKey}&zoom=${zoom}&north=${bounds.north}&south=${bounds.south}&east=${bounds.east}&west=${bounds.west}`;
-    const response = await fetch(url);
+    const keyParam = this.auth.mode === "apiKey" ? `&key=${this.apiKey}` : "";
+    const url = `${this.baseUrl}/tile/v1/viewport?session=${this.session.session}${keyParam}&zoom=${zoom}&north=${bounds.north}&south=${bounds.south}&east=${bounds.east}&west=${bounds.west}`;
+    const response = await this.auth.fetch(url);
 
     if (!response.ok) {
       throw await tilesApiError(response, "Error fetching viewport");
@@ -265,6 +291,9 @@ export class GoogleMapTiles {
   /**
    * Generates a tile URL template with `{z}`, `{x}` and `{y}` placeholders,
    * suitable for the `tiles` array of a MapLibre raster source.
+   *
+   * With bearer token authentication, the URL carries no credentials and must
+   * be paired with {@link fetchTile} or {@link authHeaders}.
    * @throws {Error} If no session exists
    */
   tileUrlTemplate(): string {
@@ -272,11 +301,15 @@ export class GoogleMapTiles {
       throw new Error("Session not created. Call createSession() first.");
     }
 
-    return `${this.baseUrl}/v1/2dtiles/{z}/{x}/{y}?session=${this.session.session}&key=${this.apiKey}`;
+    const keyParam = this.auth.mode === "apiKey" ? `&key=${this.apiKey}` : "";
+    return `${this.baseUrl}/v1/2dtiles/{z}/{x}/{y}?session=${this.session.session}${keyParam}`;
   }
 
   /**
    * Generates a URL for fetching a specific map tile.
+   *
+   * With bearer token authentication, the URL carries no credentials and must
+   * be paired with {@link fetchTile} or {@link authHeaders}.
    * @param z Zoom level
    * @param x Tile X coordinate
    * @param y Tile Y coordinate
@@ -290,9 +323,51 @@ export class GoogleMapTiles {
       throw new Error("Session not created. Call createSession() first.");
     }
 
-    const url = `${this.baseUrl}/v1/2dtiles/${z}/${x}/${y}?session=${this.session.session}&key=${this.apiKey}`;
+    const keyParam = this.auth.mode === "apiKey" ? `&key=${this.apiKey}` : "";
+    const url = `${this.baseUrl}/v1/2dtiles/${z}/${x}/${y}?session=${this.session.session}${keyParam}`;
     return orientation === undefined
       ? url
       : `${url}&orientation=${orientation}`;
   }
+
+  /**
+   * Fetches a specific map tile, attaching bearer auth headers when using
+   * OAuth/JWT authentication and retrying once on a non-session 401 when a
+   * cached token provider is configured.
+   * @throws {Error} If no session exists
+   * @throws {TilesApiError} If the API rejects the request
+   */
+  async fetchTile(
+    z: number,
+    x: number,
+    y: number,
+    options: FetchTileOptions = {},
+  ): Promise<Response> {
+    const url = this.tileUrl(z, x, y, options.orientation);
+    const response = await this.auth.fetch(url, { signal: options.signal });
+    if (!response.ok) {
+      throw await tilesApiError(response, `Error fetching tile ${z}/${x}/${y}`);
+    }
+    return response;
+  }
+
+  /**
+   * Returns the authentication headers for this client (empty in API key mode).
+   * Useful when wiring bearer auth into MapLibre's `transformRequest` or a
+   * custom HTTP client.
+   */
+  async authHeaders(): Promise<Record<string, string>> {
+    return await this.auth.headers();
+  }
+}
+
+/**
+ * Internal helper used by {@link SessionPool} so pooled clients share a single
+ * {@link AuthManager} (token cache and in-flight deduplication).
+ */
+export function createClientWithAuth(
+  auth: AuthManager,
+  options: ClientOptions = {},
+): GoogleMapTiles {
+  return new GoogleMapTiles(auth as unknown as TilesAuth, options);
 }

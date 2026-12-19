@@ -182,3 +182,52 @@ test("TilesApiError - network failures are not wrapped", async () => {
     failure,
   );
 });
+
+test("TilesApiError - OAuth 401 and 403 errors preserve ErrorInfo reason", async () => {
+  respondWith(
+    {
+      error: {
+        code: 401,
+        message: "Request had invalid authentication credentials.",
+        status: "UNAUTHENTICATED",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            reason: "ACCESS_TOKEN_EXPIRED",
+            domain: "googleapis.com",
+          },
+        ],
+      },
+    },
+    401,
+  );
+  const expired = await caught(
+    new GoogleMapTiles({ token: "expired" }).createSession(roadmap),
+  );
+  expect(expired.status).toBe(401);
+  expect(expired.reason).toBe("ACCESS_TOKEN_EXPIRED");
+
+  mock.restore();
+  respondWith(
+    {
+      error: {
+        code: 403,
+        message: "Request had insufficient authentication scopes.",
+        status: "PERMISSION_DENIED",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+            domain: "googleapis.com",
+          },
+        ],
+      },
+    },
+    403,
+  );
+  const scopeError = await caught(
+    new GoogleMapTiles({ token: "bad-scope" }).createSession(roadmap),
+  );
+  expect(scopeError.status).toBe(403);
+  expect(scopeError.reason).toBe("ACCESS_TOKEN_SCOPE_INSUFFICIENT");
+});

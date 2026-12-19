@@ -40,7 +40,16 @@ test("the integration type-checks the way an app uses it", () => {
   // Never called: it only needs to compile.
   const app = (map: Map) => {
     const google = new GoogleMapTilesProtocol("key");
+    const withStatic = new GoogleMapTilesProtocol({
+      token: "jwt",
+      projectId: "project-id",
+    });
+    const withProvider = new GoogleMapTilesProtocol({
+      getToken: async () => "jwt",
+    });
     maplibre.addProtocol("google", google.handler);
+    maplibre.addProtocol("google-static", withStatic.handler);
+    maplibre.addProtocol("google-provider", withProvider.handler);
     map.addControl(google.control());
     map.addControl(google.control({ logo: "dark" }), "top-right");
     map.setStyle({

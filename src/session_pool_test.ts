@@ -178,3 +178,34 @@ test("sessionKey - ignores property order, keeps array order", () => {
     sessionKey({ ...roadmap, layerTypes: ["layerTraffic", "layerRoadmap"] }),
   );
 });
+
+test("SessionPool - shares one cached bearer token across sessions", async () => {
+  const fetchSpy = mockSessions();
+  const header = btoa(JSON.stringify({ alg: "RS256" })).replace(/=+$/, "");
+  const payload = btoa(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  ).replace(/=+$/, "");
+  const jwt = `${header}.${payload}.sig`;
+  let tokenCalls = 0;
+
+  const pool = new SessionPool({
+    getToken: () => {
+      tokenCalls++;
+      return jwt;
+    },
+  });
+
+  await Promise.all([
+    pool.client(roadmap),
+    pool.client({ ...roadmap, mapType: "satellite" }),
+  ]);
+
+  expect(tokenCalls).toBe(1);
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  for (const [url, init] of fetchSpy.mock.calls) {
+    expect(String(url)).not.toContain("key=");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(
+      `Bearer ${jwt}`,
+    );
+  }
+});

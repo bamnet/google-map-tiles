@@ -162,3 +162,66 @@ test("validate - rejects bad keys", async () => {
     "Error creating session: 400 API key not valid.",
   );
 });
+
+test("handler and control - bearer getToken sends headers, omits key, and deduplicates", async () => {
+  const fetchSpy = mockTilesApi();
+  const header = btoa(JSON.stringify({ alg: "RS256" })).replace(/=+$/, "");
+  const payload = btoa(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  ).replace(/=+$/, "");
+  const jwt = `${header}.${payload}.sig`;
+  let tokenCalls = 0;
+
+  const google = new GoogleMapTilesProtocol({
+    getToken: async () => {
+      tokenCalls++;
+      await Promise.resolve();
+      return jwt;
+    },
+  });
+  const template = google.source(roadmap).tiles[0];
+  const map = new FakeMap();
+  map.sources.roads = google.source(roadmap);
+  map.layers = [{ id: "roads", type: "raster", source: "roads" }];
+  const abort = new AbortController();
+
+  map.addControl(google.control());
+  const [a, b] = await Promise.all([
+    google.handler({ url: tile(template, 12, 1206, 1539) }, abort),
+    google.handler({ url: tile(template, 12, 1207, 1539) }, abort),
+  ]);
+  await settle();
+
+  expect(tokenCalls).toBe(1);
+  expect(a.data.byteLength).toBe(3);
+  expect(b.data.byteLength).toBe(3);
+  expect(map.sources.roads.attribution).toBe("© session-1 z3");
+  for (const [url, init] of fetchSpy.mock.calls) {
+    expect(String(url)).not.toContain("key=");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(
+      `Bearer ${jwt}`,
+    );
+  }
+});
+
+test("validate - sends bearer headers and propagates getToken failures directly", async () => {
+  const fetchSpy = mockTilesApi();
+  const google = new GoogleMapTilesProtocol({
+    token: "valid-token",
+    projectId: "proj-1",
+  });
+  await google.validate(roadmap);
+
+  const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+  expect(url).toBe("https://tile.googleapis.com/v1/createSession");
+  expect(new Headers(init.headers).get("Authorization")).toBe(
+    "Bearer valid-token",
+  );
+  expect(new Headers(init.headers).get("X-Goog-User-Project")).toBe("proj-1");
+
+  const tokenError = new Error("App Check failed");
+  const failing = new GoogleMapTilesProtocol({
+    getToken: () => Promise.reject(tokenError),
+  });
+  await expect(failing.validate(roadmap)).rejects.toBe(tokenError);
+});
