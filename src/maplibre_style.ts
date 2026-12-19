@@ -1,3 +1,4 @@
+import type { TilesAuth } from "./auth.ts";
 import {
   type ClientOptions,
   GoogleMapTiles,
@@ -71,16 +72,22 @@ export interface GoogleSource {
  * Creates a Tile API session and returns a MapLibre raster source for it.
  *
  * The result is plain JSON, so it can be built on a server and sent to any
- * MapLibre client. Its tile URLs contain the API key and stop working at
- * `expiresAt`; create a new source before then.
+ * MapLibre client. Tile URLs stop working at `expiresAt`; create a new source
+ * before then.
+ *
+ * With API key auth (the primary mode for standalone styles), tile URLs
+ * include the API key. With bearer token auth, tile URLs omit `?key=` and
+ * carry no HTTP headers (MapLibre style JSON has no `headers` field), so use
+ * bearer auth here only with an authenticating tile proxy (`baseUrl`) or
+ * client-side header injection (e.g. `transformRequest`).
  * @throws {TilesApiError} If the API rejects the session
  */
 export async function createGoogleSource(
-  apiKey: string,
+  auth: TilesAuth,
   options: SessionOptions,
   sourceOptions: SourceOptions = {},
 ): Promise<GoogleSource> {
-  const client = new GoogleMapTiles(apiKey, sourceOptions);
+  const client = new GoogleMapTiles(auth, sourceOptions);
   const session = await client.createSession(options);
   return {
     source: {
@@ -100,17 +107,21 @@ export async function createGoogleSource(
  * Useful for serving a style URL to clients that load styles by URL, such as
  * MapLibre Native or Flutter apps. Like {@link createGoogleSource}, the style
  * stops working at `expiresAt`.
+ *
+ * With bearer token auth, tile URLs omit `?key=` and carry no HTTP headers,
+ * so pair it with an authenticating tile proxy (`baseUrl`) or client-side
+ * header injection (e.g. `transformRequest`).
  * @throws {TilesApiError} If the API rejects the session
  */
 export async function createGoogleStyle(
-  apiKey: string,
+  auth: TilesAuth,
   options: SessionOptions,
   styleOptions: StyleOptions = {},
 ): Promise<{ style: Style; expiresAt: Date }> {
   const sourceId = styleOptions.sourceId ?? "google-map-tiles";
   const layerId = styleOptions.layerId ?? "google-map-tiles";
   const { source, expiresAt } = await createGoogleSource(
-    apiKey,
+    auth,
     options,
     styleOptions,
   );

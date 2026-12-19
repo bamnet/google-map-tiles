@@ -44,8 +44,11 @@ export class TilesApiError extends Error {
   /**
    * The HTTP status code. The API uses, for example:
    * - 400 for an invalid API key or invalid session options;
-   * - 401 for an invalid or expired session;
-   * - 403 when the key isn't allowed to use the API, or from this site;
+   * - 401 for an invalid or expired session, or an invalid or expired
+   *   OAuth/JWT bearer token;
+   * - 403 when credentials aren't allowed to use the API (e.g. key
+   *   restrictions, insufficient OAuth scope, or missing
+   *   `X-Goog-User-Project`);
    * - 404 for tiles that don't exist, e.g. satellite imagery beyond the
    *   zoom available for that area.
    */
@@ -53,9 +56,10 @@ export class TilesApiError extends Error {
 
   /**
    * Google's reason for the error, if given. This is the specific reason
-   * when there is one, e.g. `"API_KEY_INVALID"`, and otherwise the general
-   * one, e.g. `"badRequest"` (invalid options), `"authError"` (invalid
-   * session), `"forbidden"`, `"invalid"` or `"notFound"`.
+   * when there is one, e.g. `"API_KEY_INVALID"`, `"ACCESS_TOKEN_EXPIRED"`, or
+   * `"ACCESS_TOKEN_SCOPE_INSUFFICIENT"`, and otherwise the general one, e.g.
+   * `"badRequest"` (invalid options), `"authError"` (invalid session),
+   * `"forbidden"`, `"invalid"` or `"notFound"`.
    */
   readonly reason: string | undefined;
 

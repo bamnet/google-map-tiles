@@ -1,6 +1,8 @@
+import { AuthManager, type TilesAuth } from "./auth.ts";
 import {
   type ClientOptions,
-  GoogleMapTiles,
+  createClientWithAuth,
+  type GoogleMapTiles,
   type SessionOptions,
 } from "./tiles.ts";
 
@@ -36,7 +38,7 @@ const DEFAULT_REFRESH_MARGIN_MS = 60 * 60 * 1000;
  * ```
  */
 export class SessionPool {
-  private readonly apiKey: string;
+  private readonly auth: AuthManager;
   private readonly clientOptions: ClientOptions;
   private readonly refreshMarginMs: number;
   private readonly clients = new Map<string, Promise<GoogleMapTiles>>();
@@ -44,12 +46,15 @@ export class SessionPool {
   private readonly refreshAt = new WeakMap<GoogleMapTiles, number>();
 
   /**
-   * @param apiKey Google Maps API key
+   * @param auth Google Maps API key, bearer token, or token provider
    * @param options Optional pool and client configuration
    */
-  constructor(apiKey: string, options: SessionPoolOptions = {}) {
-    this.apiKey = apiKey;
-    this.clientOptions = { baseUrl: options.baseUrl };
+  constructor(auth: TilesAuth, options: SessionPoolOptions = {}) {
+    this.auth = new AuthManager(auth, options.tokenRefreshMarginMs);
+    this.clientOptions = {
+      baseUrl: options.baseUrl,
+      tokenRefreshMarginMs: options.tokenRefreshMarginMs,
+    };
     this.refreshMarginMs = options.refreshMarginMs ?? DEFAULT_REFRESH_MARGIN_MS;
   }
 
@@ -82,7 +87,7 @@ export class SessionPool {
     key: string,
     options: SessionOptions,
   ): Promise<GoogleMapTiles> {
-    const client = new GoogleMapTiles(this.apiKey, this.clientOptions);
+    const client = createClientWithAuth(this.auth, this.clientOptions);
     const pending = client.createSession(options).then(() => {
       const createdAt = Date.now();
       const expiresAt = client.expiresAt()?.getTime() ?? createdAt;

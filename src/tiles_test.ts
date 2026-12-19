@@ -343,3 +343,146 @@ test("GoogleMapTiles - getViewport sends each bound as its own parameter", async
   });
   mock.restore();
 });
+
+test("GoogleMapTiles - accepts { apiKey } object auth", async () => {
+  const fetchSpy = mockTilesApi();
+  const client = new GoogleMapTiles({ apiKey: "obj-key" });
+  expect(client.apiKey).toBe("obj-key");
+  expect(await client.authHeaders()).toEqual({});
+
+  await client.createSession({
+    mapType: MapType.Roadmap,
+    language: "en-US",
+    region: "US",
+  });
+
+  const url = String(fetchSpy.mock.calls[0]?.[0]);
+  expect(url).toBe("https://tile.googleapis.com/v1/createSession?key=obj-key");
+  expect(client.tileUrl(1, 2, 3)).toContain("key=obj-key");
+});
+
+test("GoogleMapTiles - fetchTile in API key mode sends orientation and signal", async () => {
+  const fetchSpy = mockTilesApi();
+  const client = new GoogleMapTiles("test-api-key");
+  await client.createSession({
+    mapType: MapType.Roadmap,
+    language: "en-US",
+    region: "US",
+  });
+
+  const abort = new AbortController();
+  const res = await client.fetchTile(4, 5, 6, {
+    orientation: 90,
+    signal: abort.signal,
+  });
+  expect(new Uint8Array(await res.arrayBuffer())).toEqual(
+    new Uint8Array([1, 2, 3]),
+  );
+
+  const [url, init] = fetchSpy.mock.calls.at(-1) as [string, RequestInit];
+  expect(url).toBe(
+    "https://tile.googleapis.com/v1/2dtiles/4/5/6?session=session-1&key=test-api-key&orientation=90",
+  );
+  expect(init.signal).toBe(abort.signal);
+
+  mock.restore();
+  mockTilesApi({ tileStatus: 404 });
+  await expect(client.fetchTile(4, 5, 6)).rejects.toThrow(
+    "Error fetching tile 4/5/6: 404 Not Found",
+  );
+});
+
+test("GoogleMapTiles - bearer token auth omits key param and sends headers", async () => {
+  const fetchSpy = mockTilesApi();
+  const client = new GoogleMapTiles({
+    token: "my-bearer-token",
+    projectId: "my-project",
+  });
+  expect(client.apiKey).toBeUndefined();
+  expect(await client.authHeaders()).toEqual({
+    Authorization: "Bearer my-bearer-token",
+    "X-Goog-User-Project": "my-project",
+  });
+
+  await client.createSession({
+    mapType: MapType.Roadmap,
+    language: "en-US",
+    region: "US",
+  });
+  await client.getViewport(8, { north: 40, south: 30, east: -70, west: -80 });
+  const abort = new AbortController();
+  const tileRes = await client.fetchTile(8, 10, 20, {
+    orientation: 180,
+    signal: abort.signal,
+  });
+  expect(new Uint8Array(await tileRes.arrayBuffer())).toEqual(
+    new Uint8Array([1, 2, 3]),
+  );
+
+  expect(client.tileUrlTemplate()).toBe(
+    "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=session-1",
+  );
+  expect(client.tileUrl(8, 10, 20)).toBe(
+    "https://tile.googleapis.com/v1/2dtiles/8/10/20?session=session-1",
+  );
+
+  const [sessionUrl, sessionInit] = fetchSpy.mock.calls[0] as [
+    string,
+    RequestInit,
+  ];
+  expect(sessionUrl).toBe("https://tile.googleapis.com/v1/createSession");
+  const sessionHeaders = new Headers(sessionInit.headers);
+  expect(sessionHeaders.get("Content-Type")).toBe("application/json");
+  expect(sessionHeaders.get("Authorization")).toBe("Bearer my-bearer-token");
+  expect(sessionHeaders.get("X-Goog-User-Project")).toBe("my-project");
+
+  const [viewportUrl, viewportInit] = fetchSpy.mock.calls[1] as [
+    string,
+    RequestInit,
+  ];
+  expect(new URL(viewportUrl).searchParams.has("key")).toBe(false);
+  const viewportHeaders = new Headers(viewportInit.headers);
+  expect(viewportHeaders.get("Authorization")).toBe("Bearer my-bearer-token");
+  expect(viewportHeaders.get("X-Goog-User-Project")).toBe("my-project");
+
+  const [tileUrl, tileInit] = fetchSpy.mock.calls[2] as [string, RequestInit];
+  expect(tileUrl).toBe(
+    "https://tile.googleapis.com/v1/2dtiles/8/10/20?session=session-1&orientation=180",
+  );
+  const tileHeaders = new Headers(tileInit.headers);
+  expect(tileHeaders.get("Authorization")).toBe("Bearer my-bearer-token");
+  expect(tileHeaders.get("X-Goog-User-Project")).toBe("my-project");
+  expect(tileInit.signal).toBe(abort.signal);
+});
+
+test("GoogleMapTiles - getToken provider works across session, viewport, and tile requests", async () => {
+  const fetchSpy = mockTilesApi();
+  let calls = 0;
+  const header = btoa(JSON.stringify({ alg: "RS256" })).replace(/=+$/, "");
+  const payload = btoa(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  ).replace(/=+$/, "");
+  const jwt = `${header}.${payload}.sig`;
+  const client = new GoogleMapTiles({
+    getToken: () => {
+      calls++;
+      return jwt;
+    },
+  });
+
+  await client.createSession({
+    mapType: MapType.Roadmap,
+    language: "en-US",
+    region: "US",
+  });
+  await client.getViewport(4, { north: 40, south: 30, east: -70, west: -80 });
+  await client.fetchTile(4, 1, 2);
+
+  expect(calls).toBe(1);
+  for (const [url, init] of fetchSpy.mock.calls) {
+    expect(String(url)).not.toContain("key=");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe(`Bearer ${jwt}`);
+    expect(headers.get("X-Goog-User-Project")).toBeNull();
+  }
+});

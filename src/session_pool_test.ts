@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import { SessionPool, sessionKey } from "./session_pool.ts";
+import { mockTilesApi } from "./test_helpers.ts";
 import type { SessionOptions } from "./tiles.ts";
 
 const roadmap: SessionOptions = {
@@ -177,4 +178,95 @@ test("sessionKey - ignores property order, keeps array order", () => {
   ).not.toBe(
     sessionKey({ ...roadmap, layerTypes: ["layerTraffic", "layerRoadmap"] }),
   );
+});
+
+test("SessionPool - shares one cached bearer token across sessions", async () => {
+  const fetchSpy = mockSessions();
+  const header = btoa(JSON.stringify({ alg: "RS256" })).replace(/=+$/, "");
+  const payload = btoa(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  ).replace(/=+$/, "");
+  const jwt = `${header}.${payload}.sig`;
+  let tokenCalls = 0;
+
+  const pool = new SessionPool({
+    getToken: () => {
+      tokenCalls++;
+      return jwt;
+    },
+  });
+
+  await Promise.all([
+    pool.client(roadmap),
+    pool.client({ ...roadmap, mapType: "satellite" }),
+  ]);
+
+  expect(tokenCalls).toBe(1);
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  for (const [url, init] of fetchSpy.mock.calls) {
+    expect(String(url)).not.toContain("key=");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(
+      `Bearer ${jwt}`,
+    );
+  }
+});
+
+test("SessionPool - rotates expired JWT while keeping the existing session", async () => {
+  setSystemTime(new Date("2026-01-01T00:00:00Z"));
+  const fetchSpy = mockTilesApi();
+  const header = btoa(JSON.stringify({ alg: "RS256" })).replace(/=+$/, "");
+  const makeJwt = (jti: number) => {
+    const payload = btoa(
+      JSON.stringify({ jti, exp: Math.floor(Date.now() / 1000) + 30 * 60 }),
+    ).replace(/=+$/, "");
+    return `${header}.${payload}.sig`;
+  };
+  let tokenCalls = 0;
+  let jwt1 = "";
+  let jwt2 = "";
+
+  const pool = new SessionPool({
+    getToken: () => {
+      tokenCalls++;
+      const token = makeJwt(tokenCalls);
+      if (tokenCalls === 1) jwt1 = token;
+      else jwt2 = token;
+      return token;
+    },
+  });
+
+  const firstClient = await pool.client(roadmap);
+  expect(firstClient.session?.session).toBe("session-1");
+  expect(tokenCalls).toBe(1);
+
+  // Advance past the 30-minute JWT expiry; the 2-week session is still valid.
+  advance(31 * 60 * 1000);
+  const secondClient = await pool.client(roadmap);
+  expect(secondClient).toBe(firstClient);
+
+  await secondClient.fetchTile(12, 1207, 1539);
+  await secondClient.getViewport(12, {
+    north: 41,
+    south: 40,
+    east: -73,
+    west: -74,
+  });
+
+  expect(tokenCalls).toBe(2);
+  expect(jwt2).not.toBe(jwt1);
+  const calls = fetchSpy.mock.calls.map(([url, init]) => ({
+    url: new URL(String(url)),
+    auth: new Headers(init?.headers).get("Authorization"),
+  }));
+  expect(
+    calls.filter((c) => c.url.pathname === "/v1/createSession"),
+  ).toHaveLength(1);
+  const tileCall = calls.find((c) => c.url.pathname.startsWith("/v1/2dtiles/"));
+  const viewportCall = calls.find(
+    (c) => c.url.pathname === "/tile/v1/viewport",
+  );
+  expect(tileCall?.url.searchParams.get("session")).toBe("session-1");
+  expect(tileCall?.auth).toBe(`Bearer ${jwt2}`);
+  expect(viewportCall?.url.searchParams.get("session")).toBe("session-1");
+  expect(viewportCall?.auth).toBe(`Bearer ${jwt2}`);
 });

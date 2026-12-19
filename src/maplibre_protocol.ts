@@ -1,4 +1,4 @@
-import { tilesApiError } from "./errors.ts";
+import type { TilesAuth } from "./auth.ts";
 import {
   GoogleMapsControl,
   type GoogleMapsControlOptions,
@@ -23,9 +23,9 @@ export interface ProtocolOptions extends SessionPoolOptions {
  * Google tiles can be declared in a style like any other source.
  *
  * Sources use URLs such as `google://roadmap/{z}/{x}/{y}?language=en-US&region=US`,
- * which carry the session options but not the API key. Sessions are created
- * on first use, shared across sources with the same options, and replaced
- * before they expire.
+ * which carry the session options but not your API key or bearer token.
+ * Sessions are created on first use, shared across sources with the same
+ * options, and replaced before they expire.
  *
  * @example
  * ```ts
@@ -52,12 +52,12 @@ export class GoogleMapTilesProtocol {
   readonly pool: SessionPool;
 
   /**
-   * @param apiKey Google Maps API key
+   * @param auth Google Maps API key, bearer token, or token provider
    * @param options Optional protocol, pool and client configuration
    */
-  constructor(apiKey: string, options: ProtocolOptions = {}) {
+  constructor(auth: TilesAuth, options: ProtocolOptions = {}) {
     this.scheme = options.scheme ?? "google";
-    this.pool = new SessionPool(apiKey, options);
+    this.pool = new SessionPool(auth, options);
   }
 
   /**
@@ -70,12 +70,9 @@ export class GoogleMapTilesProtocol {
   ): Promise<ProtocolResponse> => {
     const { options, z, x, y } = decodeTileUrl(request.url, this.scheme);
     const client = await this.pool.client(options);
-    const response = await fetch(client.tileUrl(z, x, y), {
+    const response = await client.fetchTile(z, x, y, {
       signal: abortController.signal,
     });
-    if (!response.ok) {
-      throw await tilesApiError(response, `Error fetching tile ${z}/${x}/${y}`);
-    }
     return {
       data: await response.arrayBuffer(),
       cacheControl: response.headers.get("cache-control"),
@@ -84,7 +81,7 @@ export class GoogleMapTilesProtocol {
   };
 
   /**
-   * Creates the session for these options now, so that a bad API key or
+   * Creates the session for these options now, so that bad credentials or
    * invalid options fail here, instead of as tile errors once the map loads.
    * The session is then reused for tiles.
    * @throws {TilesApiError} If the API rejects the session
@@ -95,7 +92,7 @@ export class GoogleMapTilesProtocol {
 
   /**
    * Creates a raster source for a style. No request is made until the map
-   * loads tiles, and the source contains no API key.
+   * loads tiles, and the source contains no API key or bearer token.
    */
   source(options: SessionOptions): RasterSource {
     return {

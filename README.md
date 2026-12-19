@@ -140,10 +140,16 @@ map.addLayer({ id: "google", type: "raster", source: "google" });
 ```
 
 In this mode, your app is responsible for:
+
 - **Refreshing:** tile URLs stop working at `expiresAt` (currently about two
   weeks after creation). Create a new style or source before then.
 - **Attribution:** see the Attribution section below. Pass the current
   text as `attribution`, or display it yourself.
+
+API key auth is the primary mode here because MapLibre style JSON has no
+`headers` field. Bearer token auth is also accepted for setups using an
+authenticating tile proxy (`baseUrl`) or client-side header injection
+(`transformRequest`), in which case generated tile URLs omit `?key=`.
 
 ## 🧩 Without MapLibre
 
@@ -168,6 +174,12 @@ const client = await pool.client({
 const { z, x, y } = tileAt({ lat: 40.7128, lng: -74.006 }, 15);
 const url = client.tileUrl(z, x, y);
 
+// Or fetch the tile directly (attaches Authorization headers in bearer mode)
+const response = await client.fetchTile(z, x, y);
+
+// Or grab auth headers for a custom HTTP client or MapLibre transformRequest
+const headers = await client.authHeaders();
+
 // Or a {z}/{x}/{y} template, for libraries that take one
 const template = client.tileUrlTemplate();
 
@@ -187,6 +199,7 @@ current.
 
 Google's [Map Tiles policies](https://developers.google.com/maps/documentation/tile/policies)
 require two things wherever tiles are shown:
+
 - **The Google Maps logo**, or the text "Google Maps" where space is limited.
 - **The data attribution text** for the visible area: the `copyright` returned
   by `getViewport()`, shown in full as provided, usually in the bottom right.
@@ -197,6 +210,7 @@ require two things wherever tiles are shown:
 style). With `/core`, your app is responsible for implementing this.
 
 The logo itself is included, since Google doesn't host it at a stable URL:
+
 - **In code:** `GOOGLE_MAPS_LOGO` from `@bamnet/google-map-tiles/core` has
   every variant as SVG markup and a `data:` URI, plus the required display
   height (16–19px), clear space and accessible label. Google calls for the
@@ -224,8 +238,59 @@ The logo itself is included, since Google doesn't host it at a stable URL:
 The Google Maps logo is a trademark of Google LLC, included only for the
 attribution Google requires. It is not covered by this project's license.
 
-Tile requests in every mode include your API key. Restrict the key to the Map
-Tiles API in the Google Cloud console.
+Tile requests in every mode include your API key unless you use bearer token
+authentication. Restrict API keys to the Map Tiles API in the Google Cloud
+console.
+
+## 🔐 Authentication
+
+Every entry point accepts `TilesAuth`:
+
+- **API key (default):** pass a string (`"YOUR_API_KEY"`) or
+  `{ apiKey: "YOUR_API_KEY" }`.
+- **Static bearer token:** pass `{ token, projectId? }` to send
+  `Authorization: Bearer <token>` (and `X-Goog-User-Project: <projectId>` when
+  provided, as required for user ADC credentials).
+- **Dynamic bearer token provider:** pass `{ getToken, projectId? }` to fetch
+  and refresh tokens on demand without recreating the 2-week Map Tiles session.
+
+See Google's
+[OAuth token setup guide](https://developers.google.com/maps/documentation/tile/get-api-key#create-an-oauth-token)
+for OAuth 2.0 options, or [`bamnet/gmp-jwt`](https://github.com/bamnet/gmp-jwt)
+for a service-account JWT backend:
+
+```typescript
+import { GoogleMapTilesProtocol } from "@bamnet/google-map-tiles";
+
+const google = new GoogleMapTilesProtocol({
+  getToken: async () => {
+    const { token: appCheckToken } = await getToken(appCheck);
+    const res = await fetch("https://my-gmp-jwt.run.app/?apis=tile", {
+      headers: { "X-Firebase-AppCheck": appCheckToken },
+    });
+    if (!res.ok) throw new Error(`Token request failed: ${res.status}`);
+    return (await res.text()).trim();
+  },
+});
+```
+
+**Caching and refresh behavior:**
+
+- Returning a **JWT string** (with an `exp` claim) or **`{ token, expiresAt }`**
+  caches the token in memory, refreshes it proactively (60 seconds before
+  expiry by default, capped at half the remaining lifetime; configurable via
+  `tokenRefreshMarginMs`), coalesces concurrent requests into one `getToken()`
+  call, and retries once on a non-session `401` after invalidating the stale
+  token.
+- Returning an **opaque string** (no `exp`, no `expiresAt`) does **not** cache
+  across requests; concurrent in-flight calls are still deduplicated, and the
+  provider is expected to cache internally (for example, `google-auth-library`).
+
+**Browser CORS trade-off:** `tile.googleapis.com` supports CORS with
+`Authorization` and `X-Goog-User-Project` on session, tile, and viewport
+endpoints, but sending `Authorization` makes tile `GET` requests non-simple so
+browsers issue an `OPTIONS` preflight per uncached tile URL (typically one
+extra multiplexed round trip over HTTP/2 or HTTP/3).
 
 ## ⚙️ Configuration Options
 
@@ -260,6 +325,7 @@ change the API host.
 
 Check out the `examples` directory for a complete demo application showing how
 to:
+
 - 🗺️ Use Google tiles as a style source, with `GoogleMapTilesProtocol`
 - 🔄 Switch between map types with `setStyle()`
 - 🌐 Configure language and region settings
