@@ -24,7 +24,7 @@
     "maplibre-gl": "^6.4.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@playwright/test": "^1.65.2",
     "@types/bun": "^1.4.5",
     "maplibre-gl": "^6.22.0",
